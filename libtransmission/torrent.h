@@ -624,6 +624,11 @@ struct tr_torrent
 
     [[nodiscard]] bool ensure_piece_is_checked(tr_piece_index_t piece);
 
+    [[nodiscard]] constexpr bool is_piece_checked(tr_piece_index_t piece) const
+    {
+        return checked_pieces_.test(piece);
+    }
+
     /// METAINFO - MAGNET
 
     void maybe_start_metadata_transfer(int64_t size) noexcept;
@@ -1179,11 +1184,6 @@ private:
         }
 
         return n_secs;
-    }
-
-    [[nodiscard]] constexpr bool is_piece_checked(tr_piece_index_t piece) const
-    {
-        return checked_pieces_.test(piece);
     }
 
     [[nodiscard]] bool check_piece(tr_piece_index_t piece) const;

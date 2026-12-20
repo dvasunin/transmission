@@ -22,7 +22,8 @@ class tr_upload_reader
     tr_upload_reader() = default;
 
 public:
-    static constexpr size_t QueueCapacity = 64U;
+    // Bounds the duplicated descriptors held by queued reads.
+    static constexpr size_t QueueCapacity = 256U;
 
     tr_upload_reader(tr_upload_reader const&) = delete;
     tr_upload_reader(tr_upload_reader&&) = delete;
