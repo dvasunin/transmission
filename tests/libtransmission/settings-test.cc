@@ -25,6 +25,14 @@
 using SettingsTest = ::tr::test::TransmissionTest;
 using namespace std::literals;
 
+TEST_F(SettingsTest, clampUploadReadThreadsOnLoad)
+{
+    auto map = tr_variant::Map{ 1U };
+    map.try_emplace(TR_KEY_upload_read_threads, int64_t{ 99 });
+    auto const settings = tr_session::Settings{ tr_variant{ std::move(map) } };
+    EXPECT_EQ(8, settings.save().value_if<int64_t>(TR_KEY_upload_read_threads));
+}
+
 TEST_F(SettingsTest, canInstantiate)
 {
     auto settings = tr_session::Settings{};

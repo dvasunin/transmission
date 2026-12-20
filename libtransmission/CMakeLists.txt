@@ -101,7 +101,6 @@ target_sources(${TR_NAME}
         peer-mse.h
         peer-msgs.cc
         peer-msgs.h
-        upload-reader.h
         peer-socket-tcp.cc
         peer-socket-tcp.h
         peer-socket-utp.cc
@@ -176,6 +175,7 @@ target_sources(${TR_NAME}
         tr-utp.h
         transmission.h
         types.h
+        upload-reader.h
         utils-ev.cc
         utils-ev.h
         utils.cc

@@ -566,6 +566,15 @@ bool tr_sys_file_read(tr_sys_file_t handle, void* buffer, uint64_t size, uint64_
     return ret;
 }
 
+bool tr_sys_file_has_pread() noexcept
+{
+#ifdef HAVE_PREAD
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool tr_sys_file_read_at(
     tr_sys_file_t handle,
     void* buffer,

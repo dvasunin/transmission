@@ -38,6 +38,29 @@ using namespace std::literals;
 namespace
 {
 
+#ifdef __linux__
+struct UploadFile
+{
+    explicit UploadFile(int source)
+        : fd{ fcntl(source, F_DUPFD_CLOEXEC, 0) }
+    {
+    }
+
+    UploadFile(UploadFile const&) = delete;
+    UploadFile& operator=(UploadFile const&) = delete;
+
+    ~UploadFile()
+    {
+        if (fd != -1)
+        {
+            close(fd);
+        }
+    }
+
+    int const fd;
+};
+#endif
+
 bool read_entire_buf(tr_sys_file_t const fd, uint64_t file_offset, std::span<uint8_t> buf, tr_error& error)
 {
     while (!std::empty(buf))
@@ -254,7 +277,7 @@ tr_upload_status tr_ioReadUpload(
     tr_torrent const& tor,
     tr_block_info::Location const& loc,
     size_t len,
-    std::weak_ptr<tr_upload_block> block,
+    std::shared_ptr<tr_upload_block>& block,
     std::function<void()> complete)
 {
 #ifdef __linux__
@@ -269,6 +292,10 @@ tr_upload_status tr_ioReadUpload(
     {
         return tr_upload_status::Synchronous;
     }
+    if (!session->upload_reader->has_space())
+    {
+        return tr_upload_status::Busy;
+    }
 
     // Pin the file independently of the session's LRU. Workers never access torrent state.
     auto error = tr_error{};
@@ -277,35 +304,45 @@ tr_upload_status tr_ioReadUpload(
     {
         return tr_upload_status::Synchronous;
     }
-    auto const copy = fcntl(*fd, F_DUPFD_CLOEXEC, 0);
-    if (copy == -1)
+    auto const copy = std::make_shared<UploadFile>(*fd);
+    if (copy->fd == -1)
     {
         tr_logAddErrorTor(&tor, fmt::format("Cannot duplicate upload descriptor: {}", tr_strerror(errno)));
         return tr_upload_status::Synchronous;
     }
 
-    auto read = [session, block, copy, offset, len, complete = std::move(complete)]() mutable
+    auto result = std::make_shared<tr_upload_block>();
+    result->reader = session->upload_reader;
+    auto read = [session, weak = std::weak_ptr{ result }, copy, offset, len, complete = std::move(complete)]() mutable
     {
-        auto result = block.lock();
-        if (result)
+        if (auto target = weak.lock())
         {
             auto err = tr_error{};
-            if (!read_entire_buf(copy, offset, std::span{ result->data }.first(len), err))
+            if (!read_entire_buf(copy->fd, offset, std::span{ target->data }.first(len), err))
             {
-                result->error = err ? err.code() : EIO;
+                target->error = err ? err.code() : EIO;
             }
         }
-        close(copy);
-        if (result)
+        else
         {
-            session->queue_session_thread(std::move(complete));
+            return;
         }
+        session->queue_session_thread(
+            [session, weak, complete = std::move(complete)]()
+            {
+                auto const lock = session->unique_lock();
+                if (auto target = weak.lock(); target && target->pending())
+                {
+                    target->ready = true;
+                    complete();
+                }
+            });
     };
     if (session->upload_reader->submit(std::move(read)))
     {
+        block = std::move(result);
         return tr_upload_status::Queued;
     }
-    close(copy);
     return tr_upload_status::Busy;
 #else
     (void)tor;

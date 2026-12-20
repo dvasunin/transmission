@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <concepts>
 #include <cstddef> // size_t
@@ -56,6 +57,7 @@ public:
     void load(tr_variant const& src)
     {
         tr::serializer::load(*this, Fields, src);
+        upload_read_threads = std::min(upload_read_threads, size_t{ 8 });
 
         if (auto const* map = src.get_if<tr_variant::Map>())
         {

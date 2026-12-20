@@ -812,7 +812,7 @@ void tr_session::setSettings(tr_session::Settings&& settings_in, bool force)
 #ifdef __linux__
     if (auto const n = new_settings.upload_read_threads; force || n != old_settings.upload_read_threads)
     {
-        upload_reader = n == 0 ? nullptr : std::make_unique<tr_upload_reader>(std::min(n, size_t{ 8 }));
+        upload_reader = n != 0 && tr_sys_file_has_pread() ? std::make_shared<tr_upload_reader>(n) : nullptr;
     }
 #endif
 

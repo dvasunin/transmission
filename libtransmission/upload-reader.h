@@ -1,3 +1,7 @@
+// This file may be used under GPLv2 (SPDX: GPL-2.0-only), GPLv3 (SPDX: GPL-3.0-only),
+// or any future license endorsed by Mnemosyne LLC.
+// License text can be found in the licenses/ folder.
+
 #pragma once
 
 #ifndef __TRANSMISSION__
@@ -18,6 +22,13 @@ class tr_upload_reader
     tr_upload_reader() = default;
 
 public:
+    static constexpr size_t QueueCapacity = 64U;
+
+    tr_upload_reader(tr_upload_reader const&) = delete;
+    tr_upload_reader(tr_upload_reader&&) = delete;
+    tr_upload_reader& operator=(tr_upload_reader const&) = delete;
+    tr_upload_reader& operator=(tr_upload_reader&&) = delete;
+
     explicit tr_upload_reader(size_t count)
         : tr_upload_reader{}
     {
@@ -30,22 +41,36 @@ public:
 
     ~tr_upload_reader()
     {
-        {
-            auto lock = std::lock_guard{ mutex_ };
-            stopping_ = true;
-        }
-        ready_.notify_all();
+        stop();
         for (auto& worker : workers_)
         {
             worker.join();
         }
     }
 
+    void stop()
+    {
+        decltype(jobs_) discarded;
+        {
+            auto lock = std::lock_guard{ mutex_ };
+            stopping_ = true;
+            jobs_.swap(discarded);
+        }
+        ready_.notify_all();
+    }
+
+    // The session thread is the only producer. Workers can only free slots.
+    [[nodiscard]] bool has_space()
+    {
+        auto lock = std::lock_guard{ mutex_ };
+        return !stopping_ && jobs_.size() < QueueCapacity;
+    }
+
     [[nodiscard]] bool submit(std::function<void()> job)
     {
         {
             auto lock = std::lock_guard{ mutex_ };
-            if (stopping_ || jobs_.size() >= 64U)
+            if (stopping_ || jobs_.size() >= QueueCapacity)
             {
                 return false;
             }

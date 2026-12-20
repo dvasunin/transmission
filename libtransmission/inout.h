@@ -21,12 +21,20 @@
 #include "libtransmission/types.h"
 
 class tr_open_files;
+class tr_upload_reader;
 struct tr_torrent;
 
 struct tr_upload_block
 {
     std::array<uint8_t, tr_block_info::BlockSize> data;
     tr_error_code_t error = 0;
+    std::weak_ptr<tr_upload_reader> reader;
+    bool ready = false;
+
+    [[nodiscard]] bool pending() const noexcept
+    {
+        return !ready && !reader.expired();
+    }
 };
 
 enum class tr_upload_status
@@ -40,7 +48,7 @@ enum class tr_upload_status
     tr_torrent const& tor,
     tr_block_info::Location const& loc,
     size_t len,
-    std::weak_ptr<tr_upload_block> block,
+    std::shared_ptr<tr_upload_block>& block,
     std::function<void()> complete);
 
 /**
