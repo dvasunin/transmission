@@ -579,6 +579,7 @@ private:
 
     void reject_all_requests()
     {
+        upload_.reset();
         auto& queue = peer_requested_;
 
         if (auto const must_send_rej = io_->supports_fext(); must_send_rej)
@@ -758,6 +759,8 @@ private:
     std::shared_ptr<tr_peerIo> const io_;
 
     std::deque<peer_request> peer_requested_;
+    std::shared_ptr<tr_upload_block> upload_;
+    bool upload_ready_ = false;
 
     std::array<std::vector<tr_pex>, NUM_TR_AF_INET_TYPES> pex_;
 
@@ -1674,6 +1677,10 @@ ReadResult tr_peerMsgsImpl::process_peer_message(uint8_t id, MessageReader& payl
             auto& requests = peer_requested_;
             if (auto iter = std::ranges::find(requests, r); iter != std::ranges::end(requests))
             {
+                if (iter == requests.begin())
+                {
+                    upload_.reset();
+                }
                 requests.erase(iter);
 
                 // bep6: "Even when a request is cancelled, the peer
@@ -2209,10 +2216,13 @@ void tr_peerMsgsImpl::check_request_timeout(time_t const now)
         return {};
     }
 
-    auto const req = peer_requested_.front();
-    peer_requested_.pop_front();
+    if (upload_ && !upload_ready_)
+    {
+        return {};
+    }
 
-    auto buf = std::array<uint8_t, tr_block_info::BlockSize>{};
+    auto const req = peer_requested_.front();
+    auto result = std::move(upload_);
     auto ok = is_valid_request(req) && tor_.has_piece(req.index);
 
     if (ok)
@@ -2225,19 +2235,47 @@ void tr_peerMsgsImpl::check_request_timeout(time_t const now)
         }
     }
 
-    if (ok)
+    if (ok && !result)
     {
-        ok = tr_ioRead(
-                 tor_,
-                 session->openFiles(),
-                 tor_.piece_loc(req.index, req.offset),
-                 std::span{ std::data(buf), req.length }) == 0;
+        auto const loc = tor_.piece_loc(req.index, req.offset);
+        result = std::make_shared<tr_upload_block>();
+        auto complete = [weak = weak_from_this(), token = std::weak_ptr{ result }]()
+        {
+            if (auto self = weak.lock(); self)
+            {
+                auto const lock = self->session->unique_lock();
+                if (self->upload_ && self->upload_ == token.lock())
+                {
+                    self->upload_ready_ = true;
+                    self->fill_output_buffer(tr_time(), tr_time_msec());
+                }
+            }
+        };
+        switch (tr_ioReadUpload(tor_, loc, req.length, result, std::move(complete)))
+        {
+        case tr_upload_status::Queued:
+            // Keep the request at the front so Cancel and Choke can invalidate it.
+            upload_ = std::move(result);
+            upload_ready_ = false;
+            return {};
+        case tr_upload_status::Busy:
+            return {}; // retry on the next peer pulse
+        case tr_upload_status::Synchronous:
+            ok = tr_ioRead(tor_, session->openFiles(), loc, std::span{ result->data }.first(req.length)) == 0;
+            break;
+        }
+    }
+    else if (ok && result->error != 0)
+    {
+        tr_logAddErrorTor(&tor_, fmt::format("Upload read failed: {}", tr_strerror(result->error)));
+        ok = false;
     }
 
+    peer_requested_.pop_front();
     if (ok)
     {
         blocks_sent_to_peer.add(now_sec, 1);
-        auto const piece_data = std::string_view{ reinterpret_cast<char const*>(std::data(buf)), req.length };
+        auto const piece_data = std::string_view{ reinterpret_cast<char const*>(result->data.data()), req.length };
         return protocol_send_message(BtPeerMsgs::Piece, req.index, req.offset, piece_data);
     }
 

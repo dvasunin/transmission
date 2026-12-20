@@ -53,6 +53,7 @@
 #include "libtransmission/session-alt-speeds.h"
 #include "libtransmission/session-id.h"
 #include "libtransmission/session-thread.h"
+#include "libtransmission/upload-reader.h"
 #include "libtransmission/serializer.h"
 #include "libtransmission/stats.h"
 #include "libtransmission/timer.h"
@@ -1308,6 +1309,7 @@ private:
 public:
     // depends-on: open_files_, torrents_
     tr::LocalData local_data{ torrents_, open_files_ };
+    std::unique_ptr<tr_upload_reader> upload_reader;
 
 private:
     // depends-on: settings_, session_thread_, timer_maker_, web_

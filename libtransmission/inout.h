@@ -9,7 +9,11 @@
 #error only libtransmission should #include this header.
 #endif
 
+#include <array>
+#include <cstddef>
 #include <cstdint> // uint8_t
+#include <functional>
+#include <memory>
 #include <span>
 
 #include "libtransmission/error-types.h"
@@ -18,6 +22,26 @@
 
 class tr_open_files;
 struct tr_torrent;
+
+struct tr_upload_block
+{
+    std::array<uint8_t, tr_block_info::BlockSize> data;
+    tr_error_code_t error = 0;
+};
+
+enum class tr_upload_status
+{
+    Queued,
+    Busy,
+    Synchronous
+};
+
+[[nodiscard]] tr_upload_status tr_ioReadUpload(
+    tr_torrent const& tor,
+    tr_block_info::Location const& loc,
+    size_t len,
+    std::weak_ptr<tr_upload_block> block,
+    std::function<void()> complete);
 
 /**
  * Reads the block specified by the piece index, offset, and length.

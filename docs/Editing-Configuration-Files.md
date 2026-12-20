@@ -60,6 +60,8 @@ Here is a sample of the three basic types: respectively Boolean, Number and Stri
  * **speed_limit_down_enabled:** Boolean (default = false)
  * **speed_limit_up:** Number (kB/s, default = 100)
  * **speed_limit_up_enabled:** Boolean (default = false)
+ * **upload_read_threads:** On Linux, use 1–8 background threads for upload reads (default = 1).
+   Set to 0 for synchronous reads. Requests spanning multiple files are always read synchronously.
  * **upload_slots_per_torrent:** Number (default = 8)
 
 #### [Blocklists](./Blocklists.md)

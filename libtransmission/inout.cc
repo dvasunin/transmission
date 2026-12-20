@@ -10,6 +10,12 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
+
+#ifdef __linux__
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include <fmt/format.h>
 
@@ -243,6 +249,73 @@ std::optional<tr_sha1_digest_t> recalculate_hash(tr_torrent const& tor, tr_piece
 }
 
 } // namespace
+
+tr_upload_status tr_ioReadUpload(
+    tr_torrent const& tor,
+    tr_block_info::Location const& loc,
+    size_t len,
+    std::weak_ptr<tr_upload_block> block,
+    std::function<void()> complete)
+{
+#ifdef __linux__
+    auto* const session = tor.session;
+    if (!session->upload_reader || len > tr_block_info::BlockSize || !is_in_torrent(tor, loc, len))
+    {
+        return tr_upload_status::Synchronous;
+    }
+
+    auto const [file, offset] = tor.file_offset(loc);
+    if (len > tor.file_size(file) - offset)
+    {
+        return tr_upload_status::Synchronous;
+    }
+
+    // Pin the file independently of the session's LRU. Workers never access torrent state.
+    auto error = tr_error{};
+    auto const fd = get_fd(*session, session->openFiles(), tor, false, file, error);
+    if (!fd)
+    {
+        return tr_upload_status::Synchronous;
+    }
+    auto const copy = fcntl(*fd, F_DUPFD_CLOEXEC, 0);
+    if (copy == -1)
+    {
+        tr_logAddErrorTor(&tor, fmt::format("Cannot duplicate upload descriptor: {}", tr_strerror(errno)));
+        return tr_upload_status::Synchronous;
+    }
+
+    auto read = [session, block, copy, offset, len, complete = std::move(complete)]() mutable
+    {
+        auto result = block.lock();
+        if (result)
+        {
+            auto err = tr_error{};
+            if (!read_entire_buf(copy, offset, std::span{ result->data }.first(len), err))
+            {
+                result->error = err ? err.code() : EIO;
+            }
+        }
+        close(copy);
+        if (result)
+        {
+            session->queue_session_thread(std::move(complete));
+        }
+    };
+    if (session->upload_reader->submit(std::move(read)))
+    {
+        return tr_upload_status::Queued;
+    }
+    close(copy);
+    return tr_upload_status::Busy;
+#else
+    (void)tor;
+    (void)loc;
+    (void)len;
+    (void)block;
+    (void)complete;
+    return tr_upload_status::Synchronous;
+#endif
+}
 
 tr_error_code_t tr_ioRead(
     tr_torrent const& tor,

@@ -277,7 +277,7 @@ auto constexpr RpcKeys = std::array<ApiKey, 212U>{ {
     { .current = TR_KEY_torrent_verify, .legacy = TR_KEY_torrent_verify_kebab_APICOMPAT },
 } };
 
-auto constexpr SessionKeys = std::array<ApiKey, 139U>{ {
+auto constexpr SessionKeys = std::array<ApiKey, 140U>{ {
     { .current = TR_KEY_activity_date, .legacy = TR_KEY_activity_date_kebab_APICOMPAT },
     { .current = TR_KEY_added_date, .legacy = TR_KEY_added_date_kebab_APICOMPAT },
     { .current = TR_KEY_alt_speed_down, .legacy = TR_KEY_alt_speed_down_kebab_APICOMPAT },
@@ -414,6 +414,7 @@ auto constexpr SessionKeys = std::array<ApiKey, 139U>{ {
     { .current = TR_KEY_torrent_complete_sound_enabled, .legacy = TR_KEY_torrent_complete_sound_enabled_kebab_APICOMPAT },
     { .current = TR_KEY_trash_can_enabled, .legacy = TR_KEY_trash_can_enabled_kebab_APICOMPAT },
     { .current = TR_KEY_trash_original_torrent_files, .legacy = TR_KEY_trash_original_torrent_files_kebab_APICOMPAT },
+    { .current = TR_KEY_upload_read_threads, .legacy = TR_KEY_upload_read_threads_kebab_APICOMPAT },
     { .current = TR_KEY_upload_slots_per_torrent, .legacy = TR_KEY_upload_slots_per_torrent_kebab_APICOMPAT },
     { .current = TR_KEY_uploaded_bytes, .legacy = TR_KEY_uploaded_bytes_kebab_APICOMPAT },
     { .current = TR_KEY_use_global_speed_limit, .legacy = TR_KEY_use_global_speed_limit_kebab_APICOMPAT },

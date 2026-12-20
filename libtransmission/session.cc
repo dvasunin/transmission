@@ -809,6 +809,13 @@ void tr_session::setSettings(tr_session::Settings&& settings_in, bool force)
     }
 #endif
 
+#ifdef __linux__
+    if (auto const n = new_settings.upload_read_threads; force || n != old_settings.upload_read_threads)
+    {
+        upload_reader = n == 0 ? nullptr : std::make_unique<tr_upload_reader>(std::min(n, size_t{ 8 }));
+    }
+#endif
+
     if (auto const& val = new_settings.bind_address_ipv4; force || val != old_settings.bind_address_ipv4)
     {
         ip_cache_->update_addr(TR_AF_INET);
@@ -1402,6 +1409,7 @@ double tr_sessionGetRawSpeed_KBps(tr_session const* session, tr_direction dir)
 void tr_session::closeImplPart1(std::promise<void>* closed_promise, std::chrono::time_point<std::chrono::steady_clock> deadline)
 {
     is_closing_ = true;
+    upload_reader.reset();
 
     // close the low-hanging fruit that can be closed immediately w/o consequences
     utp_timer.reset();

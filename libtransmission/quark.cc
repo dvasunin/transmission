@@ -699,6 +699,7 @@ auto constexpr MyStatic = std::array<std::string_view, TR_N_KEYS>{
     "trash_original_torrent_files"sv, // gtk app, rpc, tr_session::Settings
     "umask"sv, // tr_session::Settings
     "units"sv, // rpc
+    "upload-read-threads"sv, // tr_session::Settings
     "upload-slots-per-torrent"sv, // tr_session::Settings
     "uploadLimit"sv, // rpc
     "uploadLimited"sv, // rpc
@@ -708,6 +709,7 @@ auto constexpr MyStatic = std::array<std::string_view, TR_N_KEYS>{
     "upload_limited"sv, // rpc
     "upload_only"sv, // BEP0021; BT protocol
     "upload_ratio"sv, // rpc
+    "upload_read_threads"sv, // tr_session::Settings
     "upload_slots_per_torrent"sv, // tr_session::Settings
     "upload_speed"sv, // rpc
     "uploaded"sv, // .resume
