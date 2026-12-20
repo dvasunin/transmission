@@ -2221,7 +2221,9 @@ void tr_peerMsgsImpl::check_request_timeout(time_t const now)
 {
     // Every queued block is sent from the output buffer, so do not read more than fits there.
     auto const n_max = std::min(
-        { std::size(peer_requested_), MaxUploadReads, io_->get_write_buffer_space(now_msec) / tr_block_info::BlockSize + 1U });
+        { std::size(peer_requested_),
+          MaxUploadReads,
+          std::max(io_->get_write_buffer_space(now_msec) / tr_block_info::BlockSize, size_t{ 1U }) });
     auto status = tr_upload_status::Queued;
 
     while (std::size(upload_) < n_max && status != tr_upload_status::Busy)
