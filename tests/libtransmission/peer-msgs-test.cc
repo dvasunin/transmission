@@ -41,6 +41,29 @@ TEST(UploadReader, stopDropsQueuedJobs)
     gate.set_value();
 }
 
+TEST(UploadReader, reserveKeepsSlotsFree)
+{
+    auto reader = tr_upload_reader{ 1 };
+    auto gate = std::promise<void>{};
+    auto started = std::promise<void>{};
+    ASSERT_TRUE(reader.submit(
+        [&started, wait = gate.get_future().share()]()
+        {
+            started.set_value();
+            wait.wait();
+        }));
+    started.get_future().wait();
+    auto constexpr Reserve = tr_upload_reader::QueueCapacity / 2U;
+    for (size_t i = 0; i < Reserve; ++i)
+    {
+        EXPECT_TRUE(reader.has_space(Reserve));
+        ASSERT_TRUE(reader.submit([]() {}));
+    }
+    EXPECT_FALSE(reader.has_space(Reserve));
+    EXPECT_TRUE(reader.has_space());
+    gate.set_value();
+}
+
 TEST_F(UploadTest, disabledReaderUsesSynchronousPath)
 {
     auto conf = tr_sessionGetSettings(session_);

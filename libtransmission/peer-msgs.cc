@@ -2235,6 +2235,12 @@ void tr_peerMsgsImpl::check_request_timeout(time_t const now)
             return tr_upload_status::Synchronous;
         }
 
+        // Read-ahead uses at most half the queue, so every peer's next block finds a slot.
+        if (!std::empty(upload_) && !session->upload_reader->has_space(tr_upload_reader::QueueCapacity / 2U))
+        {
+            break;
+        }
+
         auto complete = [weak = weak_from_this()]()
         {
             if (auto self = weak.lock())

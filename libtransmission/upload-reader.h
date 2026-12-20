@@ -61,10 +61,11 @@ public:
     }
 
     // The session thread is the only producer. Workers can only free slots.
-    [[nodiscard]] bool has_space()
+    // `reserve` slots stay free for other callers.
+    [[nodiscard]] bool has_space(size_t reserve = 0U)
     {
         auto lock = std::lock_guard{ mutex_ };
-        return !stopping_ && jobs_.size() < QueueCapacity;
+        return !stopping_ && jobs_.size() + reserve < QueueCapacity;
     }
 
     [[nodiscard]] bool submit(std::function<void()> job)
