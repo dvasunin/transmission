@@ -293,6 +293,7 @@ bool tr_peerIo::reconnect()
 
 void tr_peerIo::did_write_wrapper(size_t bytes_transferred)
 {
+    auto const lock = session_->unique_lock();
     auto const keep_alive = shared_from_this();
     auto const now = tr_time_msec();
 
