@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdint> // uint8_t, uint32_t, uint64_t
 #include <ctime> // time_t
 #include <locale>
@@ -123,7 +124,7 @@ template<std::floating_point T>
 
 namespace tr::detail::tr_time
 {
-extern time_t current_time;
+extern std::atomic<time_t> current_time;
 }
 
 /**
@@ -138,13 +139,13 @@ extern time_t current_time;
  */
 [[nodiscard]] static inline time_t tr_time() noexcept
 {
-    return tr::detail::tr_time::current_time;
+    return tr::detail::tr_time::current_time.load(std::memory_order_relaxed);
 }
 
 /** @brief Private libtransmission function to update `tr_time()`'s counter */
-constexpr void tr_timeUpdate(time_t now) noexcept
+inline void tr_timeUpdate(time_t now) noexcept
 {
-    tr::detail::tr_time::current_time = now;
+    tr::detail::tr_time::current_time.store(now, std::memory_order_relaxed);
 }
 
 /** @brief Portability wrapper for `htonll()` that uses the system implementation if available */
