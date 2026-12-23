@@ -1400,6 +1400,7 @@ double tr_sessionGetRawSpeed_KBps(tr_session const* session, tr_direction dir)
 {
     if (session != nullptr)
     {
+        auto const lock = session->unique_lock();
         return session->top_bandwidth_.get_raw_speed(0, dir).count(Speed::Units::KByps);
     }
 
@@ -1789,6 +1790,7 @@ bool tr_sessionIsPortForwardingEnabled(tr_session const* session)
 
 void tr_sessionReloadBlocklists(tr_session* session)
 {
+    auto const lock = session->unique_lock();
     session->blocklists_.load(session->blocklist_dir_, session->blocklist_enabled());
 }
 
@@ -1796,6 +1798,7 @@ size_t tr_blocklistGetRuleCount(tr_session const* session)
 {
     TR_ASSERT(session != nullptr);
 
+    auto const lock = session->unique_lock();
     return session->blocklists_.num_rules();
 }
 
@@ -1810,6 +1813,7 @@ void tr_blocklistSetEnabled(tr_session* session, bool enabled)
 {
     TR_ASSERT(session != nullptr);
 
+    auto const lock = session->unique_lock();
     session->set_blocklist_enabled(enabled);
 }
 
@@ -1817,6 +1821,7 @@ bool tr_blocklistExists(tr_session const* session)
 {
     TR_ASSERT(session != nullptr);
 
+    auto const lock = session->unique_lock();
     return session->blocklists_.num_lists() > 0U;
 }
 
@@ -2069,12 +2074,15 @@ size_t tr_sessionGetQueueStalledMinutes(tr_session const* session)
 
 // ---
 
-void tr_session::verify_remove(tr_torrent const* const tor)
+void tr_session::verify_remove(tr_torrent* const tor)
 {
     if (verifier_)
     {
         verifier_->remove(tor->info_hash());
     }
+
+    // The worker is done with this torrent. Apply what it found before the caller changes the torrent.
+    tor->apply_verify_events();
 }
 
 void tr_session::verify_add(tr_torrent* const tor)

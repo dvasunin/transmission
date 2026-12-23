@@ -65,6 +65,7 @@ target_sources(libtransmission-test
         types-test.cc
         tr-peer-info-test.cc
         utils-test.cc
+        verify-test.cc
         values-test.cc
         variant-test.cc
         watchdir-test.cc

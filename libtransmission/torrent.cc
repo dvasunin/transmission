@@ -1399,6 +1399,7 @@ tr_stat tr_torrentStat(tr_torrent* const tor)
 {
     tr_return_val_if_fail(tr_isTorrent(tor), {});
 
+    auto const lock = tor->unique_lock();
     return tor->stats();
 }
 
@@ -1638,6 +1639,15 @@ void tr_torrent::set_verify_state(VerifyState const state)
     mark_changed();
 }
 
+tr_torrent::VerifyMediator::VerifyMediator(tr_torrent* const tor)
+    : tor_{ tor }
+    , session_{ tor->session }
+    , tor_id_{ tor->id() }
+    , events_{ std::make_shared<VerifyEvents>() }
+{
+    tor->verify_events_ = events_;
+}
+
 tr_torrent_metainfo const& tr_torrent::VerifyMediator::metainfo() const
 {
     return tor_->metainfo_;
@@ -1694,51 +1704,98 @@ void tr_torrent::VerifyMediator::on_verify_queued()
 
 void tr_torrent::VerifyMediator::on_verify_started()
 {
-    tr_logAddDebugTor(tor_, "Verifying torrent");
-    time_started_ = tr_time();
-    tor_->set_verify_state(VerifyState::Active);
+    push(VerifyEvents::Started{});
 }
 
 void tr_torrent::VerifyMediator::on_piece_checked(tr_piece_index_t const piece, bool const has_piece)
 {
-    if (auto const had_piece = tor_->has_piece(piece); !has_piece || !had_piece)
-    {
-        tor_->set_has_piece(piece, has_piece);
-        tor_->set_dirty();
-    }
-
-    tor_->checked_pieces_.set(piece, true);
-    tor_->mark_changed();
-    tor_->verify_progress_ = std::clamp(
-        static_cast<float>(piece + 1U) / static_cast<float>(tor_->metainfo_.piece_count()),
-        0.0F,
-        1.0F);
+    push(VerifyEvents::PieceChecked{ .piece = piece, .has_piece = has_piece });
 }
 
-// (usually called from tr_verify_worker's thread)
 void tr_torrent::VerifyMediator::on_verify_done(bool const aborted)
 {
-    if (time_started_.has_value())
+    push(VerifyEvents::Done{ .aborted = aborted });
+}
+
+void tr_torrent::VerifyMediator::push(VerifyEvents::Event event)
+{
+    if (!events_->push(event))
     {
-        auto const total_size = tor_->total_size();
-        auto const duration_secs = tr_time() - *time_started_;
+        return;
+    }
+
+    session_->queue_session_thread(
+        // Do not capture the torrent pointer: the torrent may be freed before this runs.
+        [session = session_, tor_id = tor_id_, events = events_]()
+        {
+            // A newer verification has its own events.
+            if (auto* const tor = session->torrents().get(tor_id); tor != nullptr && tor->verify_events_ == events)
+            {
+                tor->apply_verify_events();
+            }
+        });
+}
+
+void tr_torrent::apply_verify_events()
+{
+    TR_ASSERT(session->am_in_session_thread());
+    auto const lock = unique_lock();
+
+    if (!verify_events_)
+    {
+        return;
+    }
+
+    for (auto const& event : verify_events_->take())
+    {
+        if (auto const* const checked = std::get_if<VerifyEvents::PieceChecked>(&event); checked != nullptr)
+        {
+            auto const [piece, has_piece] = *checked;
+            if (!has_piece || !this->has_piece(piece))
+            {
+                set_has_piece(piece, has_piece);
+                set_dirty();
+            }
+
+            checked_pieces_.set(piece, true);
+            mark_changed();
+            verify_progress_ = std::clamp(static_cast<float>(piece + 1U) / static_cast<float>(piece_count()), 0.0F, 1.0F);
+        }
+        else if (auto const* const done = std::get_if<VerifyEvents::Done>(&event); done != nullptr)
+        {
+            on_verify_done(done->aborted);
+        }
+        else
+        {
+            tr_logAddDebugTor(this, "Verifying torrent");
+            verify_started_at_ = tr_time();
+            set_verify_state(VerifyState::Active);
+        }
+    }
+}
+
+void tr_torrent::on_verify_done(bool const aborted)
+{
+    if (verify_started_at_)
+    {
+        auto const duration_secs = tr_time() - *verify_started_at_;
+        verify_started_at_.reset();
         tr_logAddDebugTor(
-            tor_,
+            this,
             fmt::format(
                 "Verification is done. It took {} seconds to verify {} bytes ({} bytes per second)",
                 duration_secs,
-                total_size,
-                total_size / (1 + duration_secs)));
+                total_size(),
+                total_size() / (1 + duration_secs)));
     }
 
-    tor_->set_verify_state(VerifyState::None);
+    set_verify_state(VerifyState::None);
 
-    if (!aborted && !tor_->is_deleting_)
+    if (!aborted && !is_deleting_)
     {
-        tor_->session->run_in_session_thread(
-            // Do not capture the torrent pointer directly, or else we will crash if program
-            // execution reaches this point while the session thread is about to free this torrent.
-            [tor_id = tor_->id(), session = tor_->session]()
+        session->queue_session_thread(
+            // Do not capture the torrent pointer: the torrent may be freed before this runs.
+            [tor_id = id(), session = session]()
             {
                 auto* const tor = session->torrents().get(tor_id);
                 if (tor == nullptr || tor->is_deleting_)

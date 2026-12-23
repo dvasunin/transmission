@@ -14,11 +14,13 @@
 #include <ctime>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <sigslot/signal.hpp>
@@ -148,14 +150,49 @@ struct tr_torrent
 
     using VerifyDoneCallback = std::function<void(tr_torrent*)>;
 
+    // What the verify thread found, waiting for the session thread to apply it.
+    class VerifyEvents
+    {
+    public:
+        struct Started
+        {
+        };
+        struct PieceChecked
+        {
+            tr_piece_index_t piece;
+            bool has_piece;
+        };
+        struct Done
+        {
+            bool aborted;
+        };
+        using Event = std::variant<Started, PieceChecked, Done>;
+
+        // Returns true if the queue was empty, i.e. if the session thread needs a wakeup.
+        [[nodiscard]] bool push(Event event)
+        {
+            auto const lock = std::scoped_lock{ mutex_ };
+            events_.emplace_back(event);
+            return std::size(events_) == 1U;
+        }
+
+        [[nodiscard]] std::vector<Event> take()
+        {
+            auto const lock = std::scoped_lock{ mutex_ };
+            return std::exchange(events_, {});
+        }
+
+    private:
+        std::mutex mutex_;
+        std::vector<Event> events_;
+    };
+
+    // The verify thread calls this. It must not change the torrent or wait for the session lock:
+    // the session thread holds that lock while it waits for the verify thread in verify_remove().
     class VerifyMediator : public tr_verify_worker::Mediator
     {
     public:
-        explicit VerifyMediator(tr_torrent* const tor)
-            : tor_{ tor }
-        {
-        }
-
+        explicit VerifyMediator(tr_torrent* tor);
         ~VerifyMediator() override = default;
 
         [[nodiscard]] tr_torrent_metainfo const& metainfo() const override;
@@ -167,9 +204,16 @@ struct tr_torrent
         void on_verify_done(bool aborted) override;
 
     private:
+        void push(VerifyEvents::Event event);
+
         tr_torrent* const tor_;
-        std::optional<time_t> time_started_;
+        tr_session* const session_;
+        tr_torrent_id_t const tor_id_;
+        std::shared_ptr<VerifyEvents> const events_;
     };
+
+    // Session thread only.
+    void apply_verify_events();
 
     // ---
 
@@ -1267,6 +1311,7 @@ private:
     }
 
     void set_verify_state(VerifyState state);
+    void on_verify_done(bool aborted);
 
     [[nodiscard]] constexpr std::optional<float> verify_progress() const noexcept
     {
@@ -1417,6 +1462,8 @@ private:
     time_t seconds_downloading_before_current_start_ = 0;
     time_t seconds_seeding_before_current_start_ = 0;
 
+    std::shared_ptr<VerifyEvents> verify_events_;
+    std::optional<time_t> verify_started_at_;
     float verify_progress_ = -1.0F;
     double seed_ratio_ = 0.0;
 

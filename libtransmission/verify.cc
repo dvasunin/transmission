@@ -132,8 +132,11 @@ void tr_verify_worker::verify_thread_func()
 {
     for (;;)
     {
+        auto sleep_per_seconds_during_verify = std::chrono::milliseconds{};
+
         {
             auto const lock = std::scoped_lock{ verify_mutex_ };
+            sleep_per_seconds_during_verify = sleep_per_seconds_during_verify_;
 
             if (stop_current_)
             {
@@ -151,7 +154,7 @@ void tr_verify_worker::verify_thread_func()
             current_node_ = std::move(todo_.extract(std::begin(todo_)).value());
         }
 
-        verify_torrent(*current_node_->mediator_, stop_current_, sleep_per_seconds_during_verify_);
+        verify_torrent(*current_node_->mediator_, stop_current_, sleep_per_seconds_during_verify);
     }
 }
 
@@ -195,7 +198,12 @@ tr_verify_worker::~tr_verify_worker()
         todo_.clear();
     }
 
-    while (verify_thread_id_.has_value())
+    auto const is_running = [this]()
+    {
+        auto const lock = std::scoped_lock{ verify_mutex_ };
+        return verify_thread_id_.has_value();
+    };
+    while (is_running())
     {
         std::this_thread::sleep_for(20ms);
     }
@@ -203,6 +211,7 @@ tr_verify_worker::~tr_verify_worker()
 
 void tr_verify_worker::set_sleep_per_seconds_during_verify(std::chrono::milliseconds const sleep_per_seconds_during_verify)
 {
+    auto const lock = std::scoped_lock{ verify_mutex_ };
     sleep_per_seconds_during_verify_ = sleep_per_seconds_during_verify;
 }
 
