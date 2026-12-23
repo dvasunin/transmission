@@ -29,6 +29,7 @@ struct tr_error;
 
 /** @brief Platform-specific file descriptor type. */
 using tr_sys_file_t = int;
+[[nodiscard]] bool tr_sys_file_has_pread() noexcept;
 /** @brief Platform-specific invalid file descriptor constant. */
 #define TR_BAD_SYS_FILE (-1)
 /** @brief Platform-specific directory descriptor type. */

@@ -63,6 +63,7 @@
 #include "libtransmission/tr-lpd.h"
 #include "libtransmission/tr-macros.h"
 #include "libtransmission/types.h"
+#include "libtransmission/upload-reader.h"
 #include "libtransmission/utils-ev.h"
 #include "libtransmission/verify.h"
 #include "libtransmission/web.h"
@@ -1308,6 +1309,7 @@ private:
 public:
     // depends-on: open_files_, torrents_
     tr::LocalData local_data{ torrents_, open_files_ };
+    std::shared_ptr<tr_upload_reader> upload_reader;
 
 private:
     // depends-on: settings_, session_thread_, timer_maker_, web_

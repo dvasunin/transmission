@@ -9,6 +9,25 @@ Transmission is a fast, easy, and free BitTorrent client. It comes in several fl
   
 Visit https://transmissionbt.com/ for more information.
 
+## Improvements in this fork
+
+**Seeding from a slow disk no longer stalls downloads and RPC (Linux).** Worker threads read most upload blocks, instead of the session thread that also handles downloads and RPC.
+
+Seeding to 16 peers from an HDD behind an SSD cache, with downloads paced at 100 MiB/s:
+
+| | Download | Upload | Median RPC latency |
+| --- | --- | --- | --- |
+| Synchronous reads | 50 MiB/s | 77 MiB/s | 1200 ms |
+| Worker thread (default) | 100 MiB/s | 78–95 MiB/s | under 3 ms |
+
+These are one valid synchronous run and two worker-thread runs.
+
+  * Each peer has up to 8 reads in flight, so a fast peer does not wait for one block at a time.
+  * Read-ahead uses at most half of the read queue, so a few peers cannot starve the others.
+  * Shutdown drops queued reads instead of waiting for them.
+
+Set `upload_read_threads` in [settings.json](docs/Editing-Configuration-Files.md) to choose the number of threads (0–8, default 1). More threads help only if the storage serves reads in parallel. Set it to 0 for synchronous reads, which can upload faster when the data is already in memory.
+
 ## Documentation
 
 [Transmission's documentation](docs/README.md) is currently out-of-date, but the team has recently begun a new project to update it and is looking for volunteers. If you're interested, please feel free to submit pull requests!

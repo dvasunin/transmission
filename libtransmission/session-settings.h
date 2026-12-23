@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <concepts>
 #include <cstddef> // size_t
@@ -56,6 +57,7 @@ public:
     void load(tr_variant const& src)
     {
         tr::serializer::load(*this, Fields, src);
+        upload_read_threads = std::min(upload_read_threads, size_t{ 8 });
 
         if (auto const* map = src.get_if<tr_variant::Map>())
         {
@@ -116,6 +118,7 @@ public:
     size_t seed_queue_size = 10U;
     size_t speed_limit_down = 100U;
     size_t speed_limit_up = 100U;
+    size_t upload_read_threads = 1U;
     size_t upload_slots_per_torrent = 8U;
     small::max_size_vector<tr_preferred_transport, PreferredTransportCount> preferred_transports = {
         tr_preferred_transport::UTP,
@@ -216,6 +219,7 @@ public:
         Field<&SessionSettings::torrent_complete_verify_enabled>{ TR_KEY_torrent_complete_verify_enabled },
         Field<&SessionSettings::should_delete_source_torrents>{ TR_KEY_trash_original_torrent_files },
         Field<&SessionSettings::umask>{ TR_KEY_umask },
+        Field<&SessionSettings::upload_read_threads>{ TR_KEY_upload_read_threads },
         Field<&SessionSettings::upload_slots_per_torrent>{ TR_KEY_upload_slots_per_torrent },
         Field<&SessionSettings::utp_enabled>{ TR_KEY_utp_enabled });
 };

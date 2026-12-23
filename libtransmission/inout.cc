@@ -10,6 +10,12 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
+
+#ifdef __linux__
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include <fmt/format.h>
 
@@ -31,6 +37,29 @@ using namespace std::literals;
 
 namespace
 {
+
+#ifdef __linux__
+struct UploadFile
+{
+    explicit UploadFile(int source)
+        : fd{ fcntl(source, F_DUPFD_CLOEXEC, 0) }
+    {
+    }
+
+    UploadFile(UploadFile const&) = delete;
+    UploadFile& operator=(UploadFile const&) = delete;
+
+    ~UploadFile()
+    {
+        if (fd != -1)
+        {
+            close(fd);
+        }
+    }
+
+    int const fd;
+};
+#endif
 
 bool read_entire_buf(tr_sys_file_t const fd, uint64_t file_offset, std::span<uint8_t> buf, tr_error& error)
 {
@@ -243,6 +272,87 @@ std::optional<tr_sha1_digest_t> recalculate_hash(tr_torrent const& tor, tr_piece
 }
 
 } // namespace
+
+tr_upload_status tr_ioReadUpload(
+    tr_torrent const& tor,
+    tr_block_info::Location const& loc,
+    size_t len,
+    std::shared_ptr<tr_upload_block>& block,
+    std::function<void()> complete)
+{
+#ifdef __linux__
+    auto* const session = tor.session;
+    if (!session->upload_reader || len > tr_block_info::BlockSize || !is_in_torrent(tor, loc, len))
+    {
+        return tr_upload_status::Synchronous;
+    }
+
+    auto const [file, offset] = tor.file_offset(loc);
+    if (len > tor.file_size(file) - offset)
+    {
+        return tr_upload_status::Synchronous;
+    }
+    if (!session->upload_reader->has_space())
+    {
+        return tr_upload_status::Busy;
+    }
+
+    // Pin the file independently of the session's LRU. Workers never access torrent state.
+    auto error = tr_error{};
+    auto const fd = get_fd(*session, session->openFiles(), tor, false, file, error);
+    if (!fd)
+    {
+        return tr_upload_status::Synchronous;
+    }
+    auto const copy = std::make_shared<UploadFile>(*fd);
+    if (copy->fd == -1)
+    {
+        tr_logAddErrorTor(&tor, fmt::format("Cannot duplicate upload descriptor: {}", tr_strerror(errno)));
+        return tr_upload_status::Synchronous;
+    }
+
+    auto result = std::make_shared<tr_upload_block>();
+    result->reader = session->upload_reader;
+    auto read = [session, weak = std::weak_ptr{ result }, copy, offset, len, complete = std::move(complete)]() mutable
+    {
+        if (auto target = weak.lock())
+        {
+            auto err = tr_error{};
+            if (!read_entire_buf(copy->fd, offset, std::span{ target->data }.first(len), err))
+            {
+                target->error = err ? err.code() : EIO;
+            }
+        }
+        else
+        {
+            return;
+        }
+        session->queue_session_thread(
+            [session, weak, complete = std::move(complete)]()
+            {
+                auto const lock = session->unique_lock();
+                if (auto target = weak.lock(); target && target->pending())
+                {
+                    target->ready = true;
+                    complete();
+                }
+            });
+    };
+    if (session->upload_reader->submit(std::move(read)))
+    {
+        block = std::move(result);
+        return tr_upload_status::Queued;
+    }
+    return tr_upload_status::Busy;
+#else
+    (void)tor;
+    (void)loc;
+    (void)len;
+    (void)block;
+    (void)complete;
+    return tr_upload_status::Synchronous;
+#endif
+}
 
 tr_error_code_t tr_ioRead(
     tr_torrent const& tor,

@@ -579,6 +579,7 @@ private:
 
     void reject_all_requests()
     {
+        upload_.clear();
         auto& queue = peer_requested_;
 
         if (auto const must_send_rej = io_->supports_fext(); must_send_rej)
@@ -646,6 +647,7 @@ private:
     void maybe_send_metadata_requests(time_t now) const;
     [[nodiscard]] size_t add_next_metadata_piece();
     [[nodiscard]] size_t add_next_block(time_t now_sec, uint64_t now_msec);
+    [[nodiscard]] tr_upload_status queue_upload_reads(uint64_t now_msec);
 
     [[nodiscard]] size_t fill_output_buffer_impl(time_t now_sec, uint64_t now_msec);
     void fill_output_buffer(time_t now_sec, uint64_t now_msec)
@@ -758,6 +760,10 @@ private:
     std::shared_ptr<tr_peerIo> const io_;
 
     std::deque<peer_request> peer_requested_;
+    // upload_[i] holds the read of peer_requested_[i].
+    std::deque<std::shared_ptr<tr_upload_block>> upload_;
+    // Enough reads in flight to keep a fast peer busy while the session thread is loaded.
+    static constexpr size_t MaxUploadReads = 8U;
 
     std::array<std::vector<tr_pex>, NUM_TR_AF_INET_TYPES> pex_;
 
@@ -1674,6 +1680,11 @@ ReadResult tr_peerMsgsImpl::process_peer_message(uint8_t id, MessageReader& payl
             auto& requests = peer_requested_;
             if (auto iter = std::ranges::find(requests, r); iter != std::ranges::end(requests))
             {
+                auto const cancel_head = iter == requests.begin();
+                if (auto const pos = static_cast<size_t>(iter - requests.begin()); pos < std::size(upload_))
+                {
+                    upload_.erase(upload_.begin() + static_cast<std::ptrdiff_t>(pos));
+                }
                 requests.erase(iter);
 
                 // bep6: "Even when a request is cancelled, the peer
@@ -1682,6 +1693,10 @@ ReadResult tr_peerMsgsImpl::process_peer_message(uint8_t id, MessageReader& payl
                 if (fext)
                 {
                     protocol_send_reject(r);
+                }
+                if (cancel_head && !requests.empty())
+                {
+                    fill_output_buffer(tr_time(), tr_time_msec());
                 }
             }
             break;
@@ -2202,6 +2217,49 @@ void tr_peerMsgsImpl::check_request_timeout(time_t const now)
     return protocol_send_message(BtPeerMsgs::Ltep, ut_metadata_id_, tr_variant_serde::benc().to_string(std::move(tmp)), *data);
 }
 
+[[nodiscard]] tr_upload_status tr_peerMsgsImpl::queue_upload_reads(uint64_t now_msec)
+{
+    // Every queued block is sent from the output buffer, so do not read more than fits there.
+    auto const n_max = std::min(
+        { std::size(peer_requested_),
+          MaxUploadReads,
+          std::max(io_->get_write_buffer_space(now_msec) / tr_block_info::BlockSize, size_t{ 1U }) });
+    auto status = tr_upload_status::Queued;
+
+    while (std::size(upload_) < n_max && status != tr_upload_status::Busy)
+    {
+        auto const& req = peer_requested_[std::size(upload_)];
+        // add_next_block() verifies unchecked pieces and rejects invalid requests at the head.
+        if (!is_valid_request(req) || !tor_.has_piece(req.index) || !tor_.is_piece_checked(req.index))
+        {
+            return tr_upload_status::Synchronous;
+        }
+
+        // Read-ahead uses at most half the queue, so every peer's next block finds a slot.
+        if (!std::empty(upload_) && !session->upload_reader->has_space(tr_upload_reader::QueueCapacity / 2U))
+        {
+            break;
+        }
+
+        auto complete = [weak = weak_from_this()]()
+        {
+            if (auto self = weak.lock())
+            {
+                self->fill_output_buffer(tr_time(), tr_time_msec());
+            }
+        };
+        auto block = std::shared_ptr<tr_upload_block>{};
+        status = tr_ioReadUpload(tor_, tor_.piece_loc(req.index, req.offset), req.length, block, std::move(complete));
+        if (!block)
+        {
+            break;
+        }
+        upload_.push_back(std::move(block));
+    }
+
+    return status;
+}
+
 [[nodiscard]] size_t tr_peerMsgsImpl::add_next_block(time_t now_sec, uint64_t now_msec)
 {
     if (std::empty(peer_requested_) || io_->get_write_buffer_space(now_msec) == 0U)
@@ -2209,10 +2267,29 @@ void tr_peerMsgsImpl::check_request_timeout(time_t const now)
         return {};
     }
 
-    auto const req = peer_requested_.front();
-    peer_requested_.pop_front();
+    // A settings reload discards queued reads. Read the same requests again.
+    if (!std::empty(upload_) && !upload_.front()->ready && !upload_.front()->pending())
+    {
+        upload_.clear();
+    }
 
-    auto buf = std::array<uint8_t, tr_block_info::BlockSize>{};
+    if (session->upload_reader)
+    {
+        auto const status = queue_upload_reads(now_msec);
+        // Leave the request queued until its read completes or a slot becomes available.
+        if (std::empty(upload_) ? status == tr_upload_status::Busy : !upload_.front()->ready)
+        {
+            return {};
+        }
+    }
+
+    auto const req = peer_requested_.front();
+    auto result = std::shared_ptr<tr_upload_block>{};
+    if (!std::empty(upload_))
+    {
+        result = std::move(upload_.front());
+        upload_.pop_front();
+    }
     auto ok = is_valid_request(req) && tor_.has_piece(req.index);
 
     if (ok)
@@ -2225,20 +2302,31 @@ void tr_peerMsgsImpl::check_request_timeout(time_t const now)
         }
     }
 
-    if (ok)
+    if (ok && result && result->error != 0)
     {
-        ok = tr_ioRead(
-                 tor_,
-                 session->openFiles(),
-                 tor_.piece_loc(req.index, req.offset),
-                 std::span{ std::data(buf), req.length }) == 0;
+        tr_logAddErrorTor(&tor_, fmt::format("Upload read failed: {}", tr_strerror(result->error)));
+        ok = false;
     }
 
+    peer_requested_.pop_front();
     if (ok)
     {
-        blocks_sent_to_peer.add(now_sec, 1);
-        auto const piece_data = std::string_view{ reinterpret_cast<char const*>(std::data(buf)), req.length };
-        return protocol_send_message(BtPeerMsgs::Piece, req.index, req.offset, piece_data);
+        auto const send = [this, now_sec, req](uint8_t const* data)
+        {
+            blocks_sent_to_peer.add(now_sec, 1);
+            auto const piece_data = std::string_view{ reinterpret_cast<char const*>(data), req.length };
+            return protocol_send_message(BtPeerMsgs::Piece, req.index, req.offset, piece_data);
+        };
+        if (result)
+        {
+            return send(result->data.data());
+        }
+        auto buf = std::array<uint8_t, tr_block_info::BlockSize>{};
+        if (tr_ioRead(tor_, session->openFiles(), tor_.piece_loc(req.index, req.offset), std::span{ buf }.first(req.length)) ==
+            0)
+        {
+            return send(buf.data());
+        }
     }
 
     if (io_->supports_fext())

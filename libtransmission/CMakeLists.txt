@@ -175,6 +175,7 @@ target_sources(${TR_NAME}
         tr-utp.h
         transmission.h
         types.h
+        upload-reader.h
         utils-ev.cc
         utils-ev.h
         utils.cc
