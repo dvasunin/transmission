@@ -2066,12 +2066,15 @@ size_t tr_sessionGetQueueStalledMinutes(tr_session const* session)
 
 // ---
 
-void tr_session::verify_remove(tr_torrent const* const tor)
+void tr_session::verify_remove(tr_torrent* const tor)
 {
     if (verifier_)
     {
         verifier_->remove(tor->info_hash());
     }
+
+    // The worker is done with this torrent. Apply what it found before the caller changes the torrent.
+    tor->apply_verify_events();
 }
 
 void tr_session::verify_add(tr_torrent* const tor)

@@ -53,11 +53,6 @@ public:
 
     void set_sleep_per_seconds_during_verify(std::chrono::milliseconds sleep_per_seconds_during_verify);
 
-    [[nodiscard]] constexpr auto sleep_per_seconds_during_verify() const noexcept
-    {
-        return sleep_per_seconds_during_verify_;
-    }
-
 private:
     struct Node
     {
